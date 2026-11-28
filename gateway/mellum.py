@@ -132,7 +132,7 @@ class Mellum:
                 else:
                     wait = 2 + 3 * attempt
                 print(f"mellum: HTTP {e.code} {detail[:120]!r}, retry in {wait:.0f}s", file=sys.stderr)
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 wait = 2 + 3 * attempt
                 print(f"mellum: {type(e).__name__}, retry in {wait:.0f}s", file=sys.stderr)
             if self.left() < wait + 8:

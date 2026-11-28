@@ -20,7 +20,7 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-import detectors  # noqa: E402
+import detectors
 
 PLACEHOLDER = re.compile(r"<SECRET_(\d+)>")
 DEFAULT_DETECTOR = "shield"
@@ -50,7 +50,7 @@ def detect(src: Path, files: dict, detector: str) -> dict:
     for name in dict.fromkeys([detector, "rules", "regex"]):
         try:
             return detectors.REGISTRY[name](src, files)
-        except Exception:  # noqa: BLE001
+        except Exception:
             print(f"detector {name} failed, falling back:\n{traceback.format_exc()}", file=sys.stderr)
     return {}
 
@@ -74,7 +74,7 @@ def _parses(suffix: str, text: str):
         return True
     except ImportError:
         return None
-    except Exception:  # noqa: BLE001  S
+    except Exception:
         return False
 
 

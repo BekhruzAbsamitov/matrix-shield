@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drive demo/acp_agent.py the way an ACP client (JetBrains Air) does, and print what comes back.
 
-    python3 demo/acp_smoke.py --project demo/sample_project "raise MAX_RETRIES to 3"
+    python3 demo/acp_smoke.py --project <project dir> "raise MAX_RETRIES to 3"
 
 Sends initialize, session/new and session/prompt over the agent's stdin and prints every message
 the agent writes. Use SHIELD_AGENT_CMD to swap the downstream agent (see acp_agent.py).

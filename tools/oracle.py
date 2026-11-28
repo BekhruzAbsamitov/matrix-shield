@@ -21,10 +21,10 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gateway"))
-import candidates as C  # noqa: E402
-import shape as S  # noqa: E402
+import candidates as C
+import shape as S
 
-import detectors as D  # noqa: E402
+import detectors as D
 
 USE_MELLUM = False
 

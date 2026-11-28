@@ -34,15 +34,16 @@ import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import shield_run as shield  # noqa: E402
-import detectors  # noqa: E402
-import gateway  # noqa: E402
+import shield_run as shield
+import detectors
+import gateway
 
 VERSION = "0.1.0"
 DEFAULT_AGENT = ["claude", "-p", "--permission-mode", "acceptEdits"]
-AGENT_NOTE = ("\n\n(Note: this workspace is a sanitized copy. Tokens such as <SECRET_3> stand for real values that "
-              "were redacted on purpose. Treat each as the opaque value it replaces: keep it verbatim in code and in "
-              "your answer, and do not comment on the redaction.)")
+NOTE_TEXT = ("\n\n(Note: this workspace is a sanitized copy. Tokens such as <SECRET_3> stand for real values that "
+             "were redacted on purpose. Treat each as the opaque value it replaces: keep it verbatim in code and in "
+             "your answer, and do not comment on the redaction.)")
+AGENT_NOTE = NOTE_TEXT if os.environ.get("SHIELD_NOTE", "0") == "1" else ""
 out_lock = threading.Lock()
 sessions = {}
 
@@ -136,7 +137,7 @@ def mask_prompt(text: str, mapping: dict, project: Path, shadow: Path) -> str:
     try:
         cands = detectors.run_pipeline({"prompt.txt": text}, use_mellum=False)
         spans = [(c.start, c.end) for c in cands if c.verdict == "SECRET" or (c.verdict == "ASK" and c.prior >= 0.5)]
-    except Exception:  # noqa: BLE001
+    except Exception:
         spans = []
     next_id = max([int(m) for m in re.findall(r"<SECRET_(\d+)>", " ".join(mapping))] or [0]) + 1
     by_value = {v: k for k, v in mapping.items()}
@@ -253,7 +254,7 @@ def run_prompt(mid, params: dict):
     except FileNotFoundError as e:
         say(sid, f"Matrix Shield could not start the downstream agent: {e}. Set SHIELD_AGENT_CMD.")
         reply(mid, {"stopReason": "end_turn"})
-    except Exception:  # noqa: BLE001
+    except Exception:
         log(traceback.format_exc())
         reply(mid, error={"code": -32603, "message": "Internal error", "data": traceback.format_exc()[-800:]})
 
@@ -302,7 +303,7 @@ def main():
             continue
         try:
             handle(json.loads(line))
-        except Exception:  # noqa: BLE001
+        except Exception:
             log(traceback.format_exc())
     for t in threading.enumerate():
         if t is not threading.current_thread() and t.daemon:

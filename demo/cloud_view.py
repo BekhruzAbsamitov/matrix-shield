@@ -47,6 +47,20 @@ pre{margin:0;padding:10px 14px;font:12.5px/1.65 ui-monospace,Menlo,monospace;whi
 .ph{background:var(--ph);color:var(--phink);border-radius:3px;padding:0 2px;font-weight:600}
 .log{background:var(--card);border:1px solid var(--line);border-radius:10px}
 .note{color:var(--mute);font-size:13px;margin-top:6px}
+.vault{width:100%;border-collapse:collapse;font-size:13px}.vault th{text-align:left;font-weight:600;color:var(--mute);
+font-size:12px;text-transform:uppercase;letter-spacing:.04em}.vault th,.vault td{padding:7px 14px;border-bottom:1px solid var(--line);
+vertical-align:top}.vault tr:last-child td{border-bottom:0}.vault td:nth-child(1),.vault td:nth-child(2){font-family:ui-monospace,Menlo,monospace;
+word-break:break-all}.vault td:nth-child(3){text-align:right;font-variant-numeric:tabular-nums}.file{overflow-x:auto}
+.fold{background:var(--card);border:1px solid var(--line);border-radius:10px;margin:34px 0 0;padding:0;overflow-x:auto;
+color:var(--ink);font-size:15px;border-bottom:1px solid var(--line)}
+.fold>summary{cursor:pointer;padding:12px 14px;color:var(--mute);font-size:13px;list-style:none;display:flex;align-items:baseline;gap:10px}
+.fold>summary::-webkit-details-marker{display:none}
+.fold>summary::before{content:"\\25B8";color:var(--accent);font-size:13px}.fold[open]>summary::before{content:"\\25BE"}
+.fold>summary span{font-size:17px;font-weight:600;color:var(--ink)}.fold[open]>summary{border-bottom:1px solid var(--line)}
+.legend{margin:14px 0 0;font-size:13px}.legend span{margin-right:10px;padding:2px 7px}
+.steps{margin:0;padding:8px 14px 10px 34px;font:12.5px/1.6 ui-monospace,Menlo,monospace;border-bottom:1px solid var(--line)}
+details{padding:0 14px 8px;color:var(--mute);font-size:12.5px;border-bottom:1px solid var(--line)}details pre{padding:6px 0 0}
+.file>pre{border-bottom:1px solid var(--line)}
 @media(max-width:760px){.cols{grid-template-columns:1fr}.cols>div+div{border-left:0;border-top:1px solid var(--line)}}
 """
 
@@ -70,6 +84,34 @@ def mark(text: str, mapping: dict, real: bool) -> str:
         last = m.end()
     out.append(html.escape(text[last:]))
     return "".join(out)
+
+
+FLAG_VALUES = {"acceptEdits", "stream-json", "json", "text", "plan", "default", "bypassPermissions"}
+
+
+def parse_log(text: str) -> list:
+    """sent.log -> turns with the command, the prompt, the gateway's note, the agent's steps and its answer."""
+    turns = []
+    for block in re.split(r"(?m)^\$ ", text)[1:]:
+        note = ""
+        m = re.search(r"\n\n(\(Note: this workspace is a sanitized copy.*?\))\n", block, re.S)
+        if m:
+            head, body, note = block[:m.start()], block[m.end():], "\n" + m.group(1)
+        else:
+            head, _, body = block.partition("\n")
+        words = head.split(" ")
+        i = 1
+        while i < len(words) and (words[i].startswith("-") or words[i] in FLAG_VALUES):
+            i += 1
+        steps, answer = [], []
+        for line in body.split("\n"):
+            if line.startswith("[agent step] "):
+                steps.append(line[len("[agent step] "):])
+            else:
+                answer.append(line)
+        turns.append({"command": " ".join(words[:i]), "prompt": " ".join(words[i:]).strip(), "note": note,
+                      "steps": steps, "answer": "\n".join(answer).strip()})
+    return turns
 
 
 def build(project: Path, state: Path) -> str:
@@ -102,7 +144,26 @@ def build(project: Path, state: Path) -> str:
              "<div class='stats'>",
              f"<div class='stat'><b>{len(used)}</b><span>values masked</span></div>",
              f"<div class='stat'><b>{len(files)}</b><span>files with masked values</span></div>",
-             f"<div class='stat'><b>{leaked}</b><span>vault values found in what was sent</span></div>", "</div>"]
+             f"<div class='stat'><b>{leaked}</b><span>vault values found in what was sent</span></div>", "</div>",
+             "<p class='legend'><span class='real'>real value, stays on your machine</span> "
+             "<span class='ph'>&lt;SECRET_n&gt; placeholder, what the model sees</span></p>"]
+    log = state / "sent.log"
+    if log.exists():
+        turns = parse_log(log.read_text(encoding="utf-8", errors="replace"))[-6:]
+        parts.append("<h2>Conversation</h2>")
+        for n, turn in enumerate(turns, 1):
+            steps = "".join(f"<li>{mark(s, mapping, False)}</li>" for s in turn["steps"])
+            extra = f"<details><summary>command and note added by the gateway</summary><pre>{html.escape(turn['command'])}" \
+                    f"{html.escape(turn['note'])}</pre></details>" if turn["command"] or turn["note"] else ""
+            parts.append(
+                f"<div class='file'><h3>Turn {n}</h3>"
+                f"<div class='head'>Prompt as the model received it</div><pre>{mark(turn['prompt'], mapping, False)}</pre>{extra}"
+                + (f"<div class='head'>What the agent did on the sanitized copy</div><ul class='steps'>{steps}</ul>" if steps else "")
+                + "<div class='cols'>"
+                f"<div><div class='head'>Answer you saw</div><pre>{mark(turn['answer'], mapping, True)}</pre></div>"
+                f"<div><div class='head'>Answer the model wrote</div><pre>{mark(turn['answer'], mapping, False)}</pre></div>"
+                "</div></div>")
+        parts.append("<p class='note'>The model only ever writes placeholders. They become real values on your machine, after the answer has arrived.</p>")
     parts.append("<h2>Files</h2>")
     for rel, rows in files:
         left = "\n".join(f"<span class='n'>{i}</span>{mark(line, mapping, True)}" for i, line in rows)
@@ -112,12 +173,23 @@ def build(project: Path, state: Path) -> str:
                      f"<div><div class='head'>Sent to the model</div><pre>{right}</pre></div></div></div>")
     if not files:
         parts.append("<p class='note'>No masked values in the shadow copy.</p>")
-    log = state / "sent.log"
-    if log.exists():
-        text = log.read_text(encoding="utf-8", errors="replace").strip()
-        parts.append("<h2>Conversation as sent and answered</h2>"
-                     f"<div class='log'><pre>{mark(text[-12000:], mapping, False)}</pre></div>"
-                     "<p class='note'>Placeholders in the model's answer are replaced by the real values only on your machine.</p>")
+    where = {}
+    for rel, rows in files:
+        for _, line in rows:
+            for m in PLACEHOLDER.finditer(line):
+                where.setdefault(m.group(0), {}).setdefault(str(rel), 0)
+                where[m.group(0)][str(rel)] += 1
+    body = []
+    for ph, value in sorted(mapping.items(), key=lambda kv: int(kv[0][8:-1]) if kv[0][8:-1].isdigit() else 0):
+        spots = where.get(ph, {})
+        places = ", ".join(f"{html.escape(f)} ×{n}" if n > 1 else html.escape(f) for f, n in sorted(spots.items()))
+        body.append(f"<tr><td><span class='ph'>{html.escape(ph)}</span></td>"
+                    f"<td><span class='real'>{html.escape(value)}</span></td>"
+                    f"<td>{sum(spots.values()) or '-'}</td><td>{places or 'only in the conversation'}</td></tr>")
+    parts.append(f"<details class='fold'><summary><span>Vault</span> {len(body)} values, kept on your machine</summary>"
+                 "<table class='vault'><thead><tr><th>Placeholder</th><th>Real value</th>"
+                 "<th>Uses</th><th>Files</th></tr></thead><tbody>" + "".join(body) + "</tbody></table></details>"
+                 "<p class='note'>The vault is mapping.json. It never leaves your machine; it is what restore uses to put the values back.</p>")
     parts.append("<p class='note'>Only lines with masked values are shown. This page holds real values: keep it local.</p></main></body></html>")
     return "".join(parts)
 

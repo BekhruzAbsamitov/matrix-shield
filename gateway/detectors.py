@@ -112,7 +112,7 @@ def ask_mellum(content, url, key, model, deadline=None):
             wait = 1
         except urllib.error.HTTPError as e:
             wait = float(e.headers.get("retry-after") or 5) if e.code == 429 else 2 + 4 * attempt
-        except Exception:  # noqa: BLE001
+        except Exception:
             wait = 2 + 4 * attempt
         print(f"mellum retry {attempt}: waiting {wait:.0f}s", file=sys.stderr)
         time.sleep(max(0, min(wait, 60, (600 if deadline is None else deadline - time.monotonic()))))

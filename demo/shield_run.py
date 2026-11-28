@@ -36,7 +36,7 @@ if os.environ.get("MELLUM_KEY"):
     os.environ.setdefault("GW_ASK_CONFIG", "1")
 else:
     os.environ.setdefault("GW_STRICT", "1")
-import gateway  # noqa: E402
+import gateway
 
 SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", ".venv", "venv", "env", "__pycache__", ".idea", ".vscode",
              "dist", "build", "target", ".gradle", ".next", ".cache", ".mypy_cache", ".pytest_cache", ".tox"}

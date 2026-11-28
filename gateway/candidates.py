@@ -266,7 +266,8 @@ def scan_line(rel: str, line: str, off: int, lineno: int, code: bool, out: list)
     email_spans = [m.span() for m in EMAIL_RE.finditer(line)]
     for m in HOST_RE.finditer(line):
         s = m.start()
-        if any(a <= s < b for a, b in email_spans) or re.match(r"\s?=(?!=)", line[m.end():m.end() + 2]):
+        after_cred = any(b == s for _, b in cred_urls)
+        if (any(a <= s < b for a, b in email_spans) and not after_cred) or re.match(r"\s?=(?!=)", line[m.end():m.end() + 2]):
             continue
         if code and not (s and line[s - 1] in "\"'`/@") or line[m.end():m.end() + 1] == "(" \
                 or m.group(0).split(".")[0] in CODE_HEADS:
