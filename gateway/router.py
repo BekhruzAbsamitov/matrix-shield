@@ -5,12 +5,17 @@ route(cands, files) sets on every candidate:
     prior    0..1, how likely a secret; used when Mellum2 gives no answer for an ASK
     why      name of the rule that fired (for analysis and the experiment log)
 
+GW_STRICT=1 (set by the demo agent, off in the scored image) also masks every literal under a password-like
+key in configuration files, even when it looks like an ordinary word. On the benchmark such values are almost
+always decoys; in a real project they are usually real.
+
 Rules were chosen by class on the tune split (tools/oracle.py); no value, file name or repo id from
 the benchmark appears here.
 """
 from __future__ import annotations
 
 import ipaddress
+import os
 import re
 import sys
 import time
@@ -23,6 +28,8 @@ CODE_SUFFIX = (".py", ".js", ".mjs", ".cjs", ".ts", ".jsx", ".tsx", ".java", ".g
                ".scala", ".swift", ".rs", ".c", ".cc", ".cpp", ".h", ".hpp", ".json", ".groovy", ".pl", ".lua")
 HASH_CTX_RE = re.compile(r"(?i)sha-?\d+|\bsha\b|md5|hash|digest|checksum|commit|fingerprint|integrity|etag|"
                          r"uuid|guid|\bcrc|pubkey|public.?key|test.?vector")
+CONFIG_SUFFIX = (".properties", ".env", ".ini", ".cfg", ".conf", ".yml", ".yaml", ".toml")
+STRICT = os.environ.get("GW_STRICT", "0") == "1"
 TOKEN_ONLY_RE = re.compile(r"^[A-Za-z0-9+/=_\-.%!@^&~]+$")
 CRED_FN_RE = re.compile(r"(?i)conn|login|auth|credential|sign.?in|passw|ssh|ftp|smtp|ldap")
 CRED_CTX_RE = re.compile(r"(?i)pass(?:word|wd|phrase)?|pwd|secret|token|credential|api.?key|login|auth|bearer|"
@@ -128,6 +135,10 @@ def route_value(c, repo: Repo, value: str, kc: str):
         return _set(c, "SAFE", "literal:code")
     if s == "uuid" and kc == "strong" and keyed:
         return _set(c, "SECRET", "uuid:credkey", 0.75)
+    if STRICT and c.kind == "assign" and kc == "strong" and c.file.endswith(CONFIG_SUFFIX) and n >= 3 \
+            and s in ("const", "ref", "ident", "other", "passwordish", "number") \
+            and not re.search(r"\$\{|\{\{|%\(|<[A-Za-z_]+>|^\$|^%|^ENC\(", value):
+        return _set(c, "SECRET", "strict:config", 0.6)
     if s in ("empty", "placeholder", "number", "date", "version", "uuid", "path", "const", "ref", "hashpref", "escaped"):
         return _set(c, "SAFE", f"shape:{s}")
     if s in ("url", "host", "ip", "email"):

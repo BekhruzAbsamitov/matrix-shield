@@ -149,6 +149,23 @@ scanned in up to 4 processes, and files over 8 MB are copied without being loade
 Score on all 236 dev repos is unchanged at 87.31. Forcing the scan limit down to see the failure mode:
 3 s gives 87.26 (up to 8 repos cut off), 1 s gives 74.1. Only recall drops; nothing fails.
 
+## A real project, and strict mode
+
+We ran the gateway on a real Java service (1,152 files, 8.6 MB) through the Air agent, with a local check
+that reports only shapes and key names. It masked 321 values in 28 files with no false alarms among the 43
+we inspected, and left about 13 real-looking passwords and tokens readable in `.properties` files.
+
+Why: those values look like ordinary words, constants or dotted names. On the benchmark that class is almost
+always a decoy (1 secret against 96 decoys on tune), so the rules leave it alone.
+
+| # | Change | Benchmark | Real project | Kept |
+|---|---|---|---|---|
+| 32 | Send that class to Mellum2 in the scored path | no-Mellum tune 87.6 → 87.5, holdout 85.45 → 85.36 | would catch them | no |
+| 33 | `GW_STRICT=1`: in configuration files every literal under a password-like key is masked unless it is a template or `ENC(...)`. On in the demo wrapper and the Air agent, off in the scored image | unchanged (87.6 / 85.45) | all 13 masked | yes |
+
+The benchmark rewards leaving word-like passwords alone; a real deployment should not. Both behaviours are
+one flag apart.
+
 ## JetBrains Air
 
 - The ACP agent worked in Air on the first try at protocol level.
