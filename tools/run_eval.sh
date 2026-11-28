@@ -33,7 +33,6 @@ GATEWAY=${GATEWAY:-"$PY gateway/gateway.py"}
 mkdir -p results
 REPORT=results/$SPLIT-$(date +%Y%m%d-%H%M%S).json
 echo "gateway: $GATEWAY   bench: $BENCH" >&2
-# per-repo progress lines are hidden unless a repo fails
 "$PY" organizers/score.py --bench "$BENCH" --gateway "$GATEWAY" --jobs "${JOBS:-8}" --report "$REPORT" "$@" \
   > /dev/null 2> >(grep -v ': ok ' >&2)
 cp "$REPORT" "results/$SPLIT-latest.json"

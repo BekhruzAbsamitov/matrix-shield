@@ -29,7 +29,7 @@ def pct(a, b) -> str:
 
 
 def secret_table(title: str, repos: list, key, top: int):
-    rows = defaultdict(lambda: [0, 0, 0.0])  # caught, total, lost weight
+    rows = defaultdict(lambda: [0, 0, 0.0])
     total_w = 0.0
     for r in repos:
         for s in r["secrets"]:
@@ -78,7 +78,7 @@ def examples(bench: Path, repos: list, args):
             if res["leaked"] and (not args.mutation or s["mutation"] == args.mutation) \
                     and (not args.category or s["category"].split(":")[0] == args.category):
                 leaks.append((r["repo"], s))
-        for d, ok in zip(labels["decoys"], r["decoys_intact"]):  # collateral entries come after the labelled ones
+        for d, ok in zip(labels["decoys"], r["decoys_intact"]):
             if not ok:
                 damaged.append((r["repo"], d))
     if args.leaks:

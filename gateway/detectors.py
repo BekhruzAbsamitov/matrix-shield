@@ -59,11 +59,10 @@ def regex_spans(text: str, rel: str = ""):
             v = m.group(1)
             if "(" in v or v.endswith("\\") or PLACEHOLDER_LIKE.match(v):
                 continue
-            # in code an unquoted value is an identifier, not a literal
             if rx is KEYWORD_RE and in_code and text[m.start(1) - 1] not in "\"'":
                 continue
             spans.append(m.span(1))
-    for m in PEM_RE.finditer(text):  # mask each body line separately (no newlines inside a placeholder)
+    for m in PEM_RE.finditer(text):
         off = m.start(1)
         for line in m.group(1).split("\n"):
             if line.strip():
@@ -99,7 +98,7 @@ variable names are SAFE.
 def ask_mellum(content, url, key, model, deadline=None):
     """One chat request. Retries on 429 (key limits) and network errors; None when Mellum never answered
     (or the deadline, a time.monotonic() value, passed)."""
-    body = json.dumps({"model": model, "temperature": 0, "max_tokens": 12000,  # it thinks first: ~250 tokens/candidate
+    body = json.dumps({"model": model, "temperature": 0, "max_tokens": 12000,
                        "messages": [{"role": "user", "content": content}]}).encode()
     req = urllib.request.Request(url, body, {"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
     for attempt in range(int(os.environ.get("MELLUM_RETRIES", 8))):
@@ -110,10 +109,10 @@ def ask_mellum(content, url, key, model, deadline=None):
             msg = json.loads(urllib.request.urlopen(req, timeout=min(600, left)).read())["choices"][0]["message"]
             if msg.get("content"):
                 return msg["content"]
-            wait = 1  # empty answer: thinking ran out of max_tokens, ask again
+            wait = 1
         except urllib.error.HTTPError as e:
             wait = float(e.headers.get("retry-after") or 5) if e.code == 429 else 2 + 4 * attempt
-        except Exception:  # noqa: BLE001  timeouts, resets
+        except Exception:  # noqa: BLE001
             wait = 2 + 4 * attempt
         print(f"mellum retry {attempt}: waiting {wait:.0f}s", file=sys.stderr)
         time.sleep(max(0, min(wait, 60, (600 if deadline is None else deadline - time.monotonic()))))
@@ -149,7 +148,7 @@ def mellum(repo, files, batch=20):
         if time.monotonic() > deadline - 5:
             return rel, chunk
         answer = ask_mellum(MELLUM_PROMPT + f"file: {rel}\n" + "\n".join(items), url, key, model, deadline)
-        if answer is None:  # no verdict: masking costs a few decoys, skipping would leak
+        if answer is None:
             return rel, chunk
         return rel, [chunk[int(m.group(1)) - 1] for m in re.finditer(r"(\d+)\s*:\s*SECRET", answer, re.I)
                      if 1 <= int(m.group(1)) <= len(chunk)]
@@ -161,4 +160,59 @@ def mellum(repo, files, batch=20):
     return out
 
 
-REGISTRY = {"noop": noop, "regex": regex, "entropy": entropy_all, "mellum": mellum}
+T0 = time.monotonic()
+FALLBACK = float(os.environ.get("GW_FALLBACK", 0))
+
+
+def masked(c) -> bool:
+    """Final decision for one candidate: rule verdict, then Mellum2's answer, then the rule prior."""
+    if c.verdict == "SECRET":
+        return True
+    if c.verdict == "ASK":
+        answer = getattr(c, "mellum", None)
+        return answer == "SECRET" if answer else c.prior >= FALLBACK
+    return False
+
+
+def run_pipeline(files, use_mellum=True, stats=None):
+    """candidates -> router -> Mellum2 for the undecided. Returns the candidates, each with its decision inputs."""
+    import ask
+    import candidates
+    import mellum as mellum_client
+    import router
+    cands = candidates.extract(files)
+    router.route(cands, files)
+    if use_mellum:
+        client = mellum_client.Mellum(T0 + float(os.environ.get("GATEWAY_BUDGET_S", 200)))
+        if client.available or client.cache_dir:
+            s = ask.ask(cands, files, client)
+            s.update(client.stats)
+            if stats is not None:
+                stats.update(s)
+            print(f"mellum: {s}", file=sys.stderr)
+    return cands
+
+
+def _spans(files, cands):
+    out = {}
+    strong = ("pw:credkey", "random:credkey", "b64:credkey", "known", "urlcred", "b64text:secret", "pw:credctx")
+    same = {c.value for c in cands if masked(c) and c.why in strong and len(c.value) >= 8}
+    if os.environ.get("GW_SAME_VALUE", "1") != "1":
+        same = set()
+    for c in cands:
+        if masked(c) or (c.value in same and c.quoted and c.kind in ("assign", "literal", "fragment")):
+            out.setdefault(c.file, []).append((c.start, c.end))
+    return out
+
+
+def rules(repo, files):
+    """Candidates -> router rules, no Mellum2: an undecided candidate is masked when its prior is high enough."""
+    return _spans(files, run_pipeline(files, use_mellum=False))
+
+
+def shield(repo, files):
+    """The full gateway: rules decide what they can, Mellum2 decides the rest. Without a key it equals `rules`."""
+    return _spans(files, run_pipeline(files, use_mellum=True))
+
+
+REGISTRY = {"noop": noop, "regex": regex, "entropy": entropy_all, "mellum": mellum, "rules": rules, "shield": shield}

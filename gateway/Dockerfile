@@ -4,6 +4,4 @@
 FROM python:3.12-slim
 WORKDIR /app
 COPY . /app
-# RUN pip install --no-cache-dir -r requirements.txt
-# The detector is chosen in one place: DEFAULT_DETECTOR in gateway.py.
 ENTRYPOINT ["python", "/app/gateway.py"]
