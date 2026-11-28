@@ -14,6 +14,18 @@ secrets, so tune numbers run higher than holdout.
 | 4 | People as rows (name + email + phone judged together, fake rows detected), list of well-known public domains, hex-of-hex decoding | 82.2 | | yes | PII recall 60% → 88% |
 | 5 | Narrow "hash context" words (`release`, `build`, `test` were hiding comment secrets), UUID under a credential key, hosts after `user@`, structured strings judged by their parts | 83.3 | | yes | |
 
+## Baselines (organizers' starter, same scorer, same repos)
+
+| Detector | All 236 dev | Holdout (52) | Same 10 holdout repos as our Mellum2 sample |
+|---|---|---|---|
+| Starter `regex` | 29.9 (recall 0.19, precision 0.80, integrity 0.98) | 30.7 | 33.3 |
+| Starter `entropy` | 21.3 (recall 0.58, precision 0.18, integrity 0.79) | 18.8 | 22.4 |
+| Ours, Mellum2 unreachable | 87.3 (recall 0.90, precision 0.85, integrity 1.0) | 85.5 | 83.6 |
+| Ours, with Mellum2 | | | 88.9 |
+
+The starter's `mellum` detector was not run: it asks about every candidate (about 75k tokens per repo by the
+README's own figures).
+
 ## Mellum2
 
 - **Thinking can be switched off** with `chat_template_kwargs: {"enable_thinking": false}`:
@@ -118,6 +130,24 @@ Final numbers (rows 1 and 2 measured before change 29, the rest after):
 | Tune sample (12), with Mellum2 | 91.4 | 0.88 | 0.94 | 1.0 |
 
 Slowest repo through Docker: 23 s without Mellum2; with Mellum2 the slowest sample repo took 83 s.
+
+## Large repositories and the 300 s limit
+
+The rule stage had no overall time limit: at about 0.6 MB/s through Docker a repository well above 100 MB
+would have timed out, which scores as fully leaked. The largest dev repo is 12 MB, so dev never showed it.
+
+Added: scanning stops starting new files 110 s after start and rule decisions 60 s later (the rest is copied
+unmasked), files are scanned configuration and docs first and large files last, repositories over 6 MB are
+scanned in up to 4 processes, and files over 8 MB are copied without being loaded.
+
+| Repository (Docker, 4 CPUs, no network) | Files | sanitize | restore | Round trip |
+|---|---|---|---|---|
+| Largest dev repo, 12 MB | 500 | 16 s (was 21 s) | under 1 s | identical |
+| Synthetic, 64 MB | 4,916 | 32 s | 4 s | identical |
+| Synthetic, 430 MB | 27,895 | 202 s | 14 s | identical |
+
+Score on all 236 dev repos is unchanged at 87.31. Forcing the scan limit down to see the failure mode:
+3 s gives 87.26 (up to 8 repos cut off), 1 s gives 74.1. Only recall drops; nothing fails.
 
 ## JetBrains Air
 

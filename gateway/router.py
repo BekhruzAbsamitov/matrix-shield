@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import sys
+import time
 from collections import Counter
 
 import shape as S
@@ -388,9 +390,14 @@ def route_url_hosts(cands: list):
                 _set(c, "SAFE", "host:url-oneoff", 0.1)
 
 
-def route(cands: list, files: dict) -> Repo:
+def route(cands: list, files: dict, deadline: float = None) -> Repo:
     repo = Repo(files, cands)
-    for c in cands:
+    for i, c in enumerate(cands):
+        if deadline is not None and i % 2000 == 0 and time.monotonic() > deadline:
+            print(f"time budget for rules reached: {len(cands) - i} candidates left undecided (not masked)", file=sys.stderr)
+            for rest in cands[i:]:
+                _set(rest, "SAFE", "out-of-time")
+            break
         k = c.kind
         if k in ("pem", "pem1"):
             _set(c, "SECRET", k, 0.97)

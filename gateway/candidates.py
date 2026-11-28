@@ -5,13 +5,18 @@ never spans a newline.
 """
 from __future__ import annotations
 
+import os
 import re
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 CODE_EXT = {".py", ".js", ".mjs", ".cjs", ".ts", ".jsx", ".tsx", ".java", ".go", ".rb", ".php", ".cs", ".kt", ".scala",
             ".swift", ".rs", ".c", ".cc", ".cpp", ".h", ".hpp", ".m", ".json", ".ndjson", ".groovy", ".pl", ".lua",
             ".dart", ".ex", ".exs", ".vue", ".ps1", ".pyi", ".tf", ".gradle", ".bundle"}
+PARALLEL_FROM = 6_000_000
 MAX_LINE = 4000
 MAX_FILE = 8_000_000
 
@@ -295,10 +300,46 @@ def is_binary(text: str) -> bool:
     return "\x00" in text[:4096]
 
 
-def extract(files: dict) -> list:
-    out = []
-    for rel, text in files.items():
+PRIORITY_EXT = {".env", ".yml", ".yaml", ".json", ".toml", ".ini", ".cfg", ".conf", ".properties", ".md", ".txt",
+                ".sh", ".csv", ".http", ".log", ".pem", ".key", ""}
+
+
+def scan_order(files: dict) -> list:
+    """Configuration and documentation first, then code, large files last: if time runs out on a huge
+    repository, the files most likely to hold secrets have been read."""
+    def rank(rel):
+        suffix = PurePosixPath(rel).suffix.lower()
+        return (0 if suffix in PRIORITY_EXT else 1, len(files[rel]) > 400_000, len(files[rel]))
+    return sorted(files, key=rank)
+
+
+def _extract_chunk(args):
+    chunk, deadline = args
+    return extract(chunk, deadline, parallel=False)
+
+
+def extract(files: dict, deadline: float = None, parallel: bool = True) -> list:
+    """Candidates of all files. Stops starting new files at `deadline` (a time.monotonic() value)."""
+    order = scan_order(files)
+    total = sum(len(files[r]) for r in order)
+    workers = min(4, os.cpu_count() or 1)
+    if parallel and workers > 1 and total > PARALLEL_FROM and os.environ.get("GW_PARALLEL", "1") == "1":
+        try:
+            chunks = [{} for _ in range(workers * 4)]
+            for i, rel in enumerate(order):
+                chunks[i % len(chunks)][rel] = files[rel]
+            with ProcessPoolExecutor(workers) as pool:
+                parts = list(pool.map(_extract_chunk, [(c, deadline) for c in chunks if c]))
+            return [c for part in parts for c in part]
+        except Exception as e:
+            print(f"parallel scan failed ({type(e).__name__}), scanning in one process", file=sys.stderr)
+    out, skipped = [], 0
+    for rel in order:
+        text = files[rel]
         if len(text) > MAX_FILE or is_binary(text):
+            continue
+        if deadline is not None and time.monotonic() > deadline:
+            skipped += 1
             continue
         code = PurePosixPath(rel).suffix.lower() in CODE_EXT
         off = 0
@@ -340,4 +381,6 @@ def extract(files: dict) -> list:
             elif len(line) >= 6:
                 scan_line(rel, line, off, lineno, code, out)
             off += len(line) + 1
+    if skipped:
+        print(f"time budget for scanning reached: {skipped} files left unscanned", file=sys.stderr)
     return out

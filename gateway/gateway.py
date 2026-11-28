@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import sys
 import traceback
 from pathlib import Path
@@ -101,11 +102,24 @@ def keep_parsing(rel: str, text: str, spans: list) -> list:
     return good
 
 
+MAX_READ = 8_000_000  # larger files are copied as they are: the scanner skips them anyway, and memory is finite
+
+
 def sanitize(src: Path, dst: Path, map_path: Path, detector: str):
-    files = {str(p.relative_to(src)): read(p) for p in sorted(src.rglob("*")) if p.is_file()}
+    files, big_ids = {}, []
+    for p in sorted(src.rglob("*")):
+        if not p.is_file():
+            continue
+        if p.stat().st_size > MAX_READ:
+            target = dst / p.relative_to(src)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(p, target)
+            big_ids += [int(n) for n in re.findall(rb"<SECRET_(\d{1,11})>", p.read_bytes())]
+        else:
+            files[str(p.relative_to(src))] = read(p)
     spans = detect(src, files, detector)
     taken = [int(n) for text in files.values() if "<SECRET_" in text for n in PLACEHOLDER.findall(text) if len(n) < 12]
-    next_id = max(taken, default=0) + 1
+    next_id = max(taken + big_ids, default=0) + 1
     value_to_ph, mapping = {}, {}
     for rel, text in files.items():
         pieces, last = [], 0

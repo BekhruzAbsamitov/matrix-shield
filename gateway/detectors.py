@@ -180,8 +180,9 @@ def run_pipeline(files, use_mellum=True, stats=None):
     import candidates
     import mellum as mellum_client
     import router
-    cands = candidates.extract(files)
-    router.route(cands, files)
+    scan_s = float(os.environ.get("GW_SCAN_BUDGET_S", 110))
+    cands = candidates.extract(files, T0 + scan_s)
+    router.route(cands, files, T0 + scan_s + 60)
     if use_mellum:
         client = mellum_client.Mellum(T0 + float(os.environ.get("GATEWAY_BUDGET_S", 200)))
         if client.available or client.cache_dir:
