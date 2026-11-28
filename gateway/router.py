@@ -36,7 +36,7 @@ CONFIG_SUFFIX = (".properties", ".env", ".ini", ".cfg", ".conf", ".yml", ".yaml"
 STRICT = os.environ.get("GW_STRICT", "0") == "1"
 ASK_CONFIG = os.environ.get("GW_ASK_CONFIG", "0") == "1"
 STRICT_WEAK = {"salt", "nonce", "seed", "hmac", "psk", "sas"}
-TOKEN_ONLY_RE = re.compile(r"^[A-Za-z0-9+/=_\-.%!@^&~]+$")
+TOKEN_ONLY_RE = re.compile(r"^[A-Za-z0-9+/=_\-.%!@^&~*?#$]+$")
 CRED_FN_RE = re.compile(r"(?i)conn|login|auth|credential|sign.?in|passw|ssh|ftp|smtp|ldap")
 CRED_CTX_RE = re.compile(r"(?i)pass(?:word|wd|phrase)?|pwd|secret|token|credential|api.?key|log.?in\b|auth|bearer|"
                          r"private.?key|access.?key|unlock|rotate|vault|staging|prod\b")
@@ -136,7 +136,7 @@ def route_value(c, repo: Repo, value: str, kc: str):
     """Rules for a value with (maybe) a key name: assignments, literals, bare tokens, joined fragments."""
     s = S.shape(value)
     n = len(value)
-    keyed = c.kind in ("assign", "fragment")
+    keyed = c.kind in ("assign", "fragment") or bool(c.extra.get("assigned"))
     if c.kind == "literal" and re.search(r"[(){};]|\|\||&&|\)\s*[,+]|[,+]\s*\(", value):
         return _set(c, "SAFE", "literal:code")
     if c.kind in ("literal", "bare") and 5 <= n <= 64 and (c.comment or not c.file.endswith(CODE_SUFFIX)) \
@@ -145,12 +145,10 @@ def route_value(c, repo: Repo, value: str, kc: str):
         return _set(c, "ASK", "pair:login", 0.6)
     if kc == "strong" and keyed and (s == "uuid" or re.fullmatch(r"\w{8}-\w{4}-\w{4}-\w{4}-\w{12}", value)):
         return _set(c, "SECRET", "uuid:credkey", 0.75)
-    # G: dotted or hyphenated made-up words under a credential key or in a connection call
     if s in ("ref", "host", "path", "other") and c.quoted and c.kind in ("assign", "literal") and 10 <= n <= 64 \
             and (kc == "strong" or CRED_FN_RE.search(c.key or "")) and re.fullmatch(r"[A-Za-z]+(?:[.\-_][A-Za-z0-9]+){2,}", value) \
             and repo.rare_share(value) >= 0.6:
         return _set(c, "ASK", "wordy:credkey", 0.5)
-    # K: a long random literal on the same line as an endpoint
     if c.kind == "literal" and s in ("random", "b64") and n >= 24 and TOKEN_ONLY_RE.match(value) and "://" in c.line \
             and bool(re.search(r"[a-z]", value)) + bool(re.search(r"[A-Z]", value)) + bool(re.search(r"\d", value)) == 3:
         return _set(c, "ASK", "random:endpoint", 0.5)
@@ -205,7 +203,8 @@ def route_value(c, repo: Repo, value: str, kc: str):
 
     if s in ("b64", "random"):
         labelish = bool(re.fullmatch(r"(?:[A-Z][A-Z0-9]{0,11}|[a-z]{1,12}|\d{1,6})(?:[-_:.](?:[A-Za-z][A-Za-z0-9]{0,11}|\d{1,6})){2,}", value)) \
-            or bool(re.fullmatch(r"[A-Z][A-Z0-9]*(?:_[A-Za-z0-9]+)+|[A-Z]{6,}|[A-Za-z_]\w*\(.*", value)) \
+            or bool(re.fullmatch(r"[A-Z][A-Z0-9]*(?:_[A-Za-z0-9]+)+|[A-Za-z_]\w*\(.*", value)) \
+            or (bool(re.fullmatch(r"[A-Z]{6,}", value)) and S.plausible_word(value) and n <= 14) \
             or value.startswith(("pk_live_", "pk_test_", "ENC(", "enc:"))
         if labelish:
             return _set(c, "SAFE", f"{s}:label")
@@ -247,6 +246,8 @@ def route_value(c, repo: Repo, value: str, kc: str):
                 else _set(c, "ASK", "ident:credkey", 0.6) if rare >= 0.99 else _set(c, "SAFE", "ident:common", 0.25)
         if s == "words":
             return _set(c, "SAFE", "words:credkey", 0.3)
+        if s == "other" and 6 <= n <= 64 and rare >= 0.99 and S.word_coverage(value) < 0.5 and TOKEN_ONLY_RE.match(value):
+            return _set(c, "ASK", "ident:credkey", 0.6)
         return _set(c, "SAFE", "other:credkey", 0.3)
     if s == "words" or n < 5 or n > 64:
         return _set(c, "SAFE", f"plain:{s}")
@@ -295,12 +296,20 @@ def route_ip(c):
     if ip.is_private:
         generic = "/" in c.value or octets[2:] in (["0", "0"], ["0", "1"], ["1", "1"], ["0", "2"], ["1", "0"],
                                                      ["0", "10"], ["1", "100"], ["0", "100"], ["1", "2"])
-        return _set(c, "SAFE", "ip:private-generic", 0.2) if generic else _set(c, "SECRET", "ip:private", 0.85)
+        generic = generic or bool(GENERIC_NET_RE.match(raw)) or len(set(octets)) == 1 \
+            or [int(o) for o in octets] == list(range(int(octets[0]), int(octets[0]) + 4))
+        if generic:
+            return _set(c, "SAFE", "ip:private-generic", 0.2)
+        if c.file.endswith(CODE_SUFFIX):
+            return _set(c, "SAFE", "ip:private-code", 0.2)
+        return _set(c, "SECRET", "ip:private", 0.85)
     if c.key or not c.file.endswith(CODE_SUFFIX):
         return _set(c, "ASK", "ip:public", 0.3)
     return _set(c, "SAFE", "ip:public-code", 0.2)
 
 
+GENERIC_NET_RE = re.compile(r"^(?:192\.168\.(?:0|1|2|10|33|50|56|59|99|100|178)\.|10\.(?:0|1|10|42|96|244)\.|"
+                            r"172\.(?:16|17|18|19|20)\.0\.|10\.\d+\.\d+\.(?:0|1|2|10)$)")
 DOC_NETS = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")]
 
 
@@ -309,6 +318,8 @@ def route_host(c):
     labels = h.split(".")
     if EXAMPLE_DOMAIN_RE.search(h) or labels[-1] in ("example", "test", "invalid"):
         return _set(c, "SAFE", "host:example")
+    if re.search(r"\.s3[.\-][a-z0-9.\-]*amazonaws\.com$|\.firebaseio\.com$", h) and not h.startswith(("s3.", "www.")):
+        return _set(c, "SECRET", "host:bucket", 0.8)
     zone2, zone3 = ".".join(labels[-2:]), ".".join(labels[-3:])
     if (zone2 in PUBLIC_ZONES or zone3 in PUBLIC_ZONES) and not CLOUD_PRIVATE_RE.search(h):
         return _set(c, "SAFE", "host:well-known")
@@ -417,6 +428,9 @@ cloud.google.com windows.net azurewebsites.net azureedge.net visualstudio.com li
 ntp.org pool.ntp.org gitee.com baidu.com qq.com aliyun.com tencent.com yandex.ru mail.ru archive.org""".split())
 
 
+LOW_DIRS = {"vendor", "vendors", "lib", "libs", "module", "modules", "modul", "sys", "fuzz", "build", "dist", "assets",
+            "locale", "locales", "lang", "i18n", "l10n", "public", "document", "documents", "model", "models",
+            "node_modules", "third_party", "thirdparty", "site-packages", "dist-packages"}
 INFRA_LABELS = {"grafana", "kibana", "vpn", "admin", "jenkins", "gitlab", "vault", "db", "redis", "ldap", "bastion",
                 "intranet", "prometheus", "sonar", "nexus", "jira", "confluence", "registry", "consul", "rabbitmq",
                 "kafka", "elastic", "minio", "sentry", "argocd", "harbor"}
@@ -456,10 +470,9 @@ def route(cands: list, files: dict, deadline: float = None) -> Repo:
             _set(c, "SAFE", "known:example") if _example_like(c.value) else _set(c, "SECRET", "known", 0.95)
         elif k == "urlcred":
             s = S.shape(c.value)
-            host = c.extra.get("host", "").lower()
             if s in ("placeholder", "empty", "const") or re.search(r"\$\{|\{\{|%\(|<\w+>|^\$|^%", c.value):
                 _set(c, "SAFE", "urlcred:template")
-            elif re.search(r"(?i)(?:^|\.)example\.(?:com|org|net)$", host) or re.fullmatch(
+            elif re.fullmatch(
                     r"(?i)-?redacted-?|(?:pass|pwd|password|passwd|secret|letmein|changeme|pw)\d{0,4}", c.value):
                 _set(c, "SAFE", "urlcred:example", 0.15)
             else:
@@ -517,4 +530,7 @@ def route(cands: list, files: dict, deadline: float = None) -> Repo:
             _set(c, "SAFE", "unknown-kind")
     route_url_hosts(cands)
     route_pii_rows(cands, files)
+    for c in cands:
+        if c.verdict == "ASK" and LOW_DIRS & set(c.file.lower().split("/")[:-1]):
+            c.prior = min(c.prior, 0.1)
     return repo

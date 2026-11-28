@@ -188,6 +188,32 @@ Numbers after these rounds:
 | Tune sample (12), with Mellum2 | 93.0 | 0.93 | 0.93 | 1.0 |
 | Holdout sample (10), with Mellum2 | 91.8 | 0.94 | 0.89 | 1.0 |
 
+## Samsung CredData beyond dev
+
+The organizers confirmed on Discord that using the public CredData dataset is allowed. All 236 dev repositories
+are CredData repositories with the same ids; 101 CredData repositories are not in dev. We downloaded those 101
+and converted their labels to the scorer's format (`tools/creddata_labels.py`): true rows as secrets, false
+rows as decoys, ambiguous rows left out. Comparing CredData's labels with the dev labels on the 236 shared
+repositories shows the challenge drops pure-UUID rows (1,554 became 0) and three small categories, so the
+converter drops them too. This set has none of the challenge's disguises and no generated files.
+
+It was used like the tune split: to find classes of misses. No value, file name or repository id from it is in
+the detector.
+
+| # | Change | CredData-101 (no Mellum2) | Tune | Holdout | Kept |
+|---|---|---|---|---|---|
+| | Starter regex | 65.0 | 29.8 | 30.7 | |
+| | Before | 78.2 | 89.6 | 87.4 | |
+| 38 | From CredData's documented path words: undecided values in vendored and generated directories are not masked without an answer | | 88.6 → 89.6 | 87.1 → 87.4 | yes |
+| 39 | Private IPs: never a secret in code files on either set, and common lab ranges are examples; wrappers and setters (`password = Some("x")`, `SetKey("x")`); query parameters; URL passwords with an empty user or on example hosts; bucket and Firebase hostnames; NATS seeds | 84.3 | 89.7 | 87.8 | yes |
+| 40 | An unquoted "value" containing a call is code, so its string literals are scanned; ALL-CAPS runs are labels only when they read like a word; hyphenated non-words under a credential key; AWS IAM id prefixes; scattered digits mean random | 85.9 | 89.65 | 88.8 | yes |
+
+With Mellum2 after these: holdout sample 91.8 → 92.8, tune sample 93.0 → 92.5. CredData-101 was not run with
+Mellum2 (thousands of host and IP questions in real code).
+
+Why the CredData set scores lower than dev: without generated files, every hostname and public IP question is
+a false alarm when Mellum2 is unreachable (about 950 of its 1,850 over-masked lines).
+
 ## JetBrains Air
 
 - The ACP agent worked in Air on the first try at protocol level.

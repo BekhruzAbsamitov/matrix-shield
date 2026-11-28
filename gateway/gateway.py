@@ -102,7 +102,7 @@ def keep_parsing(rel: str, text: str, spans: list) -> list:
     return good
 
 
-MAX_READ = 8_000_000  # larger files are copied as they are: the scanner skips them anyway, and memory is finite
+MAX_READ = 8_000_000
 
 
 def sanitize(src: Path, dst: Path, map_path: Path, detector: str):

@@ -39,7 +39,7 @@ class Candidate:
 
 
 KNOWN = [
-    r"AKIA[0-9A-Z]{16}", r"ASIA[0-9A-Z]{16}",
+    r"(?:AKIA|ASIA|AROA|AIDA|AGPA|ANPA|ANVA|AIPA)[0-9A-Z]{16,17}(?![0-9A-Z])",
     r"gh[pousr]_[A-Za-z0-9]{30,}", r"github_pat_[A-Za-z0-9_]{30,}",
     r"xox[abeoprs]-[A-Za-z0-9-]{10,}", r"xapp-[A-Za-z0-9-]{10,}",
     r"sk_(?:live|test)_[A-Za-z0-9]{10,}", r"rk_(?:live|test)_[A-Za-z0-9]{10,}",
@@ -71,7 +71,7 @@ NESTED_RE = re.compile(r"""
 ARRAY_RE = re.compile(r"""(?P<key>[A-Za-z_][\w.\-/]{0,79})["'`\]]{0,2}[ \t]{0,3}(?::=|=>|=|:)[ \t]{0,3}\[(?P<body>[^\[\]\n]{4,4000})\]""")
 QUOTED_RE = re.compile(r"""(?P<q>["'`])(?P<v>(?:\\.|(?!(?P=q))[^\\\n]){4,300})(?P=q)""")
 BARE_RE = re.compile(r"[^\s\"'`()\[\]{}<>,;|]{8,300}")
-URLCRED_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.\-]*://(?P<user>[^\s:/@\"'`]+):(?P<pw>[^\s\"'`]{2,}?)@(?=(?P<host>[\w\[%{$][\w.\-\]%{}$]*)(?:[:/?\s\"'`,)]|$))")
+URLCRED_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.\-]*://(?P<user>[^\s:/@\"'`]*):(?P<pw>[^\s\"'`]{2,}?)@(?=(?P<host>[\w\[%{$][\w.\-\]%{}$]*)(?:[:/?\s\"'`,)]|$))")
 PCT_PAIR_RE = re.compile(r"(?:(?<=%26)|(?<=%3F)|(?<![A-Za-z0-9_%]))([A-Za-z_][\w.\-]{2,40})%3D([^%&\s\"'`]{6,80})")
 SQL_PW_RE = re.compile(r"(?i)\b(?:identified\s+by|with\s+password|password)\s+(?:values\s+)?['\"]([^\s'\";,)]{4,})|\bidentified\s+by\s+([^\s'\";,)]{4,})")
 CLI_PW_RE = re.compile(r"(?i)(?<![\w-])--?(?:password|passwd|pass|pwd|secret|token|api[-_]?key|auth[-_]?token)\s+['\"]?([^\s'\"-][^\s'\"]{3,})")
@@ -174,7 +174,7 @@ def scan_line(rel: str, line: str, off: int, lineno: int, code: bool, out: list)
             extra = {"parent": parent} if parent else {}
             if m.group("q"):
                 s, e = m.span("qv")
-                while depth and e > s and text[e - 1] in " \\":  # the backslash of the closing escaped quote
+                while depth and e > s and text[e - 1] in " \\":
                     e -= 1
                 while depth and e > s and text[s] in " \\":
                     s += 1
@@ -189,6 +189,8 @@ def scan_line(rel: str, line: str, off: int, lineno: int, code: bool, out: list)
                 if depth:
                     v = re.split(r"[&;,\\]", v, 1)[0]
                 s = m.start("uv")
+                if v and not depth and re.search(r"[\"'`(]", v):
+                    continue
                 if v:
                     add("assign", base + s, base + s + len(v), key=key, sep=sep, extra=extra)
                     taken.append((base + s, base + s + len(v)))
@@ -223,13 +225,24 @@ def scan_line(rel: str, line: str, off: int, lineno: int, code: bool, out: list)
         s, e = m.span("v")
         if free(s, e):
             outer = _key_before(line, m.start()) or _enclosing_call(line, m.start())
-            add("literal", s, e, quoted=True, key=outer)
+            call = _enclosing_call(line, m.start())
+            km = KEY_BEFORE_RE.search(line[max(0, m.start() - 120):m.start()])
+            assigned = bool(km) and not km.group(0)[len(km.group(1)):].lstrip("\"'`] \t").startswith("(")
+            setter = bool(call) and bool(SETTER_RE.match(call.split(".")[-1]))
+            if setter:
+                outer = call.split(".")[-1]
+            add("literal", s, e, quoted=True, key=outer,
+                extra={"assigned": True} if (assigned or setter) and outer else {})
             taken.append((s, e))
             inner = m.group("v")
             if len(inner) > 12 and re.search(r"[=:]", inner) and not re.search(r"[();]|\|\||&&|=>|function\b", inner):
                 assigns(inner.replace('\\"', ' "').replace("\\'", " '"), s, 1, outer)
     for m in PCT_PAIR_RE.finditer(line):
         add("assign", m.start(2), m.end(2), key=m.group(1), sep="=")
+    for m in QUERY_RE.finditer(line):
+        add("assign", m.start(2), m.end(2), key=m.group(1), sep="=", quoted=True)
+    for m in NKEY_RE.finditer(line):
+        add("known", m.start(), m.end())
 
     if (not code or cm) and len(line) <= 400:
         for m in PAIR_RE.finditer(line):
@@ -296,6 +309,9 @@ CRED_WORD_RE = re.compile(r"(?i)pass(?:word|wd|phrase)?\b|pwd|secret|token|crede
                           r"private.?key|access.?key|unlock|vault")
 IDENT_ONLY_RE = re.compile(r"^[A-Za-z_$][\w$]*$")
 BARE_KEEP_RE = re.compile(r"\d|[+/]|=$|^[A-Za-z]{14,}$")
+SETTER_RE = re.compile(r"(?i)^(?:set|with|add|use)?_?(?:password|passwd|pwd|secret|token|api_?key|key|auth_?token|credentials?)$")
+QUERY_RE = re.compile(r"[?&]([A-Za-z_][\w.\-]{0,40})=([^&#\s\"'`<>)\\]{6,200})")
+NKEY_RE = re.compile(r"(?<![A-Z0-9])S[A-Z][A-Z2-9]{54,58}(?![A-Z0-9a-z])")
 AUTHSCHEME_RE = re.compile(r"\b(?:[Bb]asic|BASIC|[Bb]earer|BEARER|NTLM|Negotiate)\s+([A-Za-z0-9+/=_\-.~%]{8,})")
 PAIR_RE = re.compile(r"(?<![\w/])[\w.@\-]{2,40}[`'\"]?\s+/\s+([^\s`'\"/]{5,64})")
 

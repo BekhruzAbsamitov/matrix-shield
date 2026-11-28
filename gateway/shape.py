@@ -105,6 +105,8 @@ def looks_random(value: str) -> bool:
     alnum = sum(ch.isalnum() for ch in value)
     if alnum < 0.6 * n or len(set(value)) < max(6, min(n // 3, 10)):
         return False
+    if n >= 16 and value.isalnum() and len(re.findall(r"\d+", value)) >= 3 and len(re.findall(r"[A-Za-z]+", value)) >= 3:
+        return True
     cov = word_coverage(value)
     if n >= 20:
         return cov < 0.6

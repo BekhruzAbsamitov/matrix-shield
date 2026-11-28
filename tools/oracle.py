@@ -15,6 +15,7 @@ import argparse
 import json
 import random
 import re
+import time
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -53,6 +54,7 @@ def label_repo(bench: Path, repo: str, rows: list, missed: list, verdicts: bool)
     root = bench / repo
     files = {str(p.relative_to(root)): read(p) for p in sorted(root.rglob("*")) if p.is_file()}
     if verdicts:
+        D.T0 = time.monotonic()
         cands = D.run_pipeline(files, use_mellum=USE_MELLUM)
     else:
         cands = C.extract(files)
