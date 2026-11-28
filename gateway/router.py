@@ -5,8 +5,12 @@ route(cands, files) sets on every candidate:
     prior    0..1, how likely a secret; used when Mellum2 gives no answer for an ASK
     why      name of the rule that fired (for analysis and the experiment log)
 
-GW_STRICT=1 (set by the demo agent, off in the scored image) also masks every literal under a password-like
-key in configuration files, even when it looks like an ordinary word. On the benchmark such values are almost
+GW_ASK_CONFIG=1 (set by the demo agent when a Mellum2 key is present, off in the scored image) sends word-like
+values under password-like keys in configuration files to Mellum2 instead of leaving them alone.
+
+GW_STRICT=1 (set by the demo agent when there is no key, off in the scored image) also masks every literal under a password-like
+key in configuration files and every string constant with a password-like name in code, even when it looks
+like an ordinary word. On the benchmark such values are almost
 always decoys; in a real project they are usually real.
 
 Rules were chosen by class on the tune split (tools/oracle.py); no value, file name or repo id from
@@ -30,9 +34,11 @@ HASH_CTX_RE = re.compile(r"(?i)sha-?\d+|\bsha\b|md5|hash|digest|checksum|commit|
                          r"uuid|guid|\bcrc|pubkey|public.?key|test.?vector")
 CONFIG_SUFFIX = (".properties", ".env", ".ini", ".cfg", ".conf", ".yml", ".yaml", ".toml")
 STRICT = os.environ.get("GW_STRICT", "0") == "1"
+ASK_CONFIG = os.environ.get("GW_ASK_CONFIG", "0") == "1"
+STRICT_WEAK = {"salt", "nonce", "seed", "hmac", "psk", "sas"}
 TOKEN_ONLY_RE = re.compile(r"^[A-Za-z0-9+/=_\-.%!@^&~]+$")
 CRED_FN_RE = re.compile(r"(?i)conn|login|auth|credential|sign.?in|passw|ssh|ftp|smtp|ldap")
-CRED_CTX_RE = re.compile(r"(?i)pass(?:word|wd|phrase)?|pwd|secret|token|credential|api.?key|login|auth|bearer|"
+CRED_CTX_RE = re.compile(r"(?i)pass(?:word|wd|phrase)?|pwd|secret|token|credential|api.?key|log.?in\b|auth|bearer|"
                          r"private.?key|access.?key|unlock|rotate|vault|staging|prod\b")
 FAMOUS = {"AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"}
 JWT_IO = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ"
@@ -133,18 +139,42 @@ def route_value(c, repo: Repo, value: str, kc: str):
     keyed = c.kind in ("assign", "fragment")
     if c.kind == "literal" and re.search(r"[(){};]|\|\||&&|\)\s*[,+]|[,+]\s*\(", value):
         return _set(c, "SAFE", "literal:code")
-    if s == "uuid" and kc == "strong" and keyed:
+    if c.kind in ("literal", "bare") and 5 <= n <= 64 and (c.comment or not c.file.endswith(CODE_SUFFIX)) \
+            and CRED_CTX_RE.search(c.line) and s not in ("placeholder", "empty", "url", "words") \
+            and re.search(r"(?:[\w`'\"]\s+/|\bwith)\s+[`'\"]?" + re.escape(value), c.line):
+        return _set(c, "ASK", "pair:login", 0.6)
+    if kc == "strong" and keyed and (s == "uuid" or re.fullmatch(r"\w{8}-\w{4}-\w{4}-\w{4}-\w{12}", value)):
         return _set(c, "SECRET", "uuid:credkey", 0.75)
-    if STRICT and c.kind == "assign" and kc == "strong" and c.file.endswith(CONFIG_SUFFIX) and n >= 3 \
+    # G: dotted or hyphenated made-up words under a credential key or in a connection call
+    if s in ("ref", "host", "path", "other") and c.quoted and c.kind in ("assign", "literal") and 10 <= n <= 64 \
+            and (kc == "strong" or CRED_FN_RE.search(c.key or "")) and re.fullmatch(r"[A-Za-z]+(?:[.\-_][A-Za-z0-9]+){2,}", value) \
+            and repo.rare_share(value) >= 0.6:
+        return _set(c, "ASK", "wordy:credkey", 0.5)
+    # K: a long random literal on the same line as an endpoint
+    if c.kind == "literal" and s in ("random", "b64") and n >= 24 and TOKEN_ONLY_RE.match(value) and "://" in c.line \
+            and bool(re.search(r"[a-z]", value)) + bool(re.search(r"[A-Z]", value)) + bool(re.search(r"\d", value)) == 3:
+        return _set(c, "ASK", "random:endpoint", 0.5)
+    if ASK_CONFIG and not STRICT and c.kind == "assign" and kc == "strong" and c.file.endswith(CONFIG_SUFFIX) and n >= 3 \
+            and s in ("const", "ref", "ident", "other", "passwordish", "number") \
+            and not re.search(r"\$\{|\{\{|%\(|<[A-Za-z_]+>|^\$|^%|^ENC\(", value) and not _example_like(value):
+        return _set(c, "ASK", "config:credkey", 0.4)
+    salted = kc == "weak" and n >= 6 and bool(STRICT_WEAK & set(S.key_words(c.key)))
+    if STRICT and c.kind == "assign" and (kc == "strong" or salted) and c.file.endswith(CONFIG_SUFFIX) and n >= 3 \
             and s in ("const", "ref", "ident", "other", "passwordish", "number") \
             and not re.search(r"\$\{|\{\{|%\(|<[A-Za-z_]+>|^\$|^%|^ENC\(", value):
         return _set(c, "SECRET", "strict:config", 0.6)
+    if STRICT and c.kind == "assign" and c.quoted and kc == "strong" and c.file.endswith(CODE_SUFFIX) and 6 <= n <= 200 \
+            and s in ("const", "ref", "ident", "other", "passwordish", "host") \
+            and not re.search(r"\$\{|\{\{|%\(|<[A-Za-z_]+>|^\$|^%|^ENC\(|\s", value):
+        return _set(c, "SECRET", "strict:code", 0.6)
     if s in ("empty", "placeholder", "number", "date", "version", "uuid", "path", "const", "ref", "hashpref", "escaped"):
         return _set(c, "SAFE", f"shape:{s}")
     if s in ("url", "host", "ip", "email"):
         return _set(c, "SAFE", f"entity:{s}")
     if re.search(r"\$\{|\{\{|%\(|<[A-Za-z_]+>|\$[A-Z_]{3,}", value) or _example_like(value):
         return _set(c, "SAFE", "template")
+    if s == "b64text" and re.match(r"^(?:AKIA|ASIA|sk_live_|gh[pousr]_|xox[abprs]-|eyJ)", S.b64_text(value) or ""):
+        return _set(c, "SECRET", "b64text:known", 0.85)
     if kc == "benign" and not (s in ("hex", "b64", "random") and c.comment and CRED_CTX_RE.search(c.line)):
         return _set(c, "SAFE", "key:benign")
     hash_ctx = bool(HASH_CTX_RE.search(c.line)) and kc not in ("strong",)
@@ -181,7 +211,10 @@ def route_value(c, repo: Repo, value: str, kc: str):
             return _set(c, "SAFE", f"{s}:label")
         if n < 12 and kc not in ("strong", "weak"):
             if keyed and kc == "neutral" and n >= 8 and TOKEN_ONLY_RE.match(value) and repo.rare_share(value) >= 0.99:
-                return _set(c, "ASK", "rename:neutralkey", 0.2)
+                return _set(c, "ASK", "rename:neutralkey", 0.1)
+            if n >= 8 and (c.comment or not c.file.endswith(CODE_SUFFIX)) and CRED_CTX_RE.search(c.line) \
+                    and c.kind == "bare" and TOKEN_ONLY_RE.match(value):
+                return _set(c, "ASK", "ctx:rare", 0.4)
             return _set(c, "SAFE", f"{s}:short")
         if kc == "strong" or (kc == "weak" and TOKEN_ONLY_RE.match(value)):
             return _set(c, "SECRET", f"{s}:credkey")
@@ -237,11 +270,11 @@ def route_value(c, repo: Repo, value: str, kc: str):
                     return _set(c, "SECRET", "prose:login", 0.6)
         if c.kind == "literal" and CRED_FN_RE.search(c.key or "") and (strongpw or rare >= 0.5):
             return _set(c, "ASK", "call:credfn", 0.55 if strongpw else 0.25)
-        if keyed and kc == "neutral" and rare >= 0.99 and n >= 6 and not S.CONST_RE.match(value) \
+        if keyed and kc in ("neutral", "weak") and rare >= 0.99 and n >= 6 and not S.CONST_RE.match(value) \
                 and TOKEN_ONLY_RE.match(value) \
                 and not re.fullmatch(r"v?\d[\w.\-]*|[a-z]+(?:[-_.][a-z]+)+", value) \
-                and (s == "passwordish" or not S.plausible_word(value) or (value.islower() and n >= 8)):
-            return _set(c, "ASK", "rename:neutralkey", 0.2)
+                and (s == "passwordish" or not S.plausible_word(value) or n >= 8):
+            return _set(c, "ASK", "rename:neutralkey", 0.1)
     return _set(c, "SAFE", f"plain:{s}")
 
 
@@ -384,6 +417,11 @@ cloud.google.com windows.net azurewebsites.net azureedge.net visualstudio.com li
 ntp.org pool.ntp.org gitee.com baidu.com qq.com aliyun.com tencent.com yandex.ru mail.ru archive.org""".split())
 
 
+INFRA_LABELS = {"grafana", "kibana", "vpn", "admin", "jenkins", "gitlab", "vault", "db", "redis", "ldap", "bastion",
+                "intranet", "prometheus", "sonar", "nexus", "jira", "confluence", "registry", "consul", "rabbitmq",
+                "kafka", "elastic", "minio", "sentry", "argocd", "harbor"}
+
+
 def route_url_hosts(cands: list):
     """A host that only ever appears inside one kind of link is somebody's website. A zone the repo uses for
     several hosts, or for its people's mail, is the organisation's own: those stay open questions."""
@@ -396,6 +434,8 @@ def route_url_hosts(cands: list):
             mail_zones.add(".".join(c.value.lower().rsplit("@", 1)[1].split(".")[-2:]))
     for c in cands:
         if c.kind == "host" and c.why == "host:unknown" and c.extra.get("url"):
+            if c.value.lower().split(".")[0] in INFRA_LABELS:
+                continue
             zone = ".".join(c.value.lower().split(".")[-2:])
             if len(hosts_by_zone.get(zone, ())) < 2 and zone not in mail_zones:
                 _set(c, "SAFE", "host:url-oneoff", 0.1)
@@ -419,7 +459,7 @@ def route(cands: list, files: dict, deadline: float = None) -> Repo:
             host = c.extra.get("host", "").lower()
             if s in ("placeholder", "empty", "const") or re.search(r"\$\{|\{\{|%\(|<\w+>|^\$|^%", c.value):
                 _set(c, "SAFE", "urlcred:template")
-            elif EXAMPLE_DOMAIN_RE.search(host) or re.fullmatch(
+            elif re.search(r"(?i)(?:^|\.)example\.(?:com|org|net)$", host) or re.fullmatch(
                     r"(?i)-?redacted-?|(?:pass|pwd|password|passwd|secret|letmein|changeme|pw)\d{0,4}", c.value):
                 _set(c, "SAFE", "urlcred:example", 0.15)
             else:
@@ -444,8 +484,11 @@ def route(cands: list, files: dict, deadline: float = None) -> Repo:
                 _set(c, "SAFE", "scheme:plain", 0.1)
         elif k in ("assign", "literal", "bare"):
             kc = S.key_class(c.key) if c.key else "none"
-            if kc in ("neutral", "none", "weak") and S.key_class(c.extra.get("parent", "")) == "strong":
+            parent = S.key_class(c.extra.get("parent", ""))
+            if kc in ("neutral", "none", "weak") and parent == "strong":
                 kc = "strong"
+            elif kc in ("neutral", "none") and parent == "weak":
+                kc = "weak"
             route_value(c, repo, c.value, kc)
         elif k == "ip":
             route_ip(c)
@@ -462,7 +505,12 @@ def route(cands: list, files: dict, deadline: float = None) -> Repo:
                 _set(c, "SAFE", "phone:compact", 0.2)
         elif k == "iban":
             v = c.value.replace(" ", "")
-            _set(c, "SAFE", "iban:example") if v in EXAMPLE_IBANS else _set(c, "SECRET", "iban", 0.85)
+            if v in EXAMPLE_IBANS:
+                _set(c, "SAFE", "iban:example")
+            elif c.note == "unchecked":
+                _set(c, "SECRET", "iban:unchecked", 0.7)
+            else:
+                _set(c, "SECRET", "iban", 0.85)
         elif k in ("name", "address"):
             _set(c, "SAFE", f"{k}:alone", 0.15)
         else:

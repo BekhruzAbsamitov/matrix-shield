@@ -16,7 +16,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import PurePosixPath
 
-ASKABLE = {"host:unknown", "host:role-name", "ip:public", "ident:credkey", "pw:credctx", "random:neutralkey", "rename:neutralkey", "hex:neutralkey",
+ASKABLE = {"host:unknown", "host:role-name", "config:credkey", "pair:login", "wordy:credkey", "random:endpoint", "ip:public", "ident:credkey", "pw:credctx", "random:neutralkey", "rename:neutralkey", "hex:neutralkey",
            "b64:credctx", "ctx:rare", "call:credfn", "phone:compact", "name:with-address", "address"}
 BY_KEY = {"random:neutralkey", "rename:neutralkey", "hex:neutralkey"}
 ENTITY_KINDS = {"host", "ip", "email", "phone", "name", "address"}

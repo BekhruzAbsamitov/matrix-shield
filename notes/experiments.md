@@ -166,6 +166,28 @@ always a decoy (1 secret against 96 decoys on tune), so the rules leave it alone
 The benchmark rewards leaving word-like passwords alone; a real deployment should not. Both behaviours are
 one flag apart.
 
+## Score rounds after the real-project test
+
+Leaks read by file type on tune showed Go, Java, C# and `.http` files at 63 to 74% recall against 90% overall.
+
+| # | Change | Result | Kept |
+|---|---|---|---|
+| 34 | Assignments aligned with more than three spaces before `=` were never read (common in Go and Java) | part of the gain below | yes |
+| 35 | Session cookies; passwords in URLs whose host is `%s`, `{}` or `localhost`; `key: value` pairs inside string literals; percent-encoded pairs; `testPassword` / `expectedToken` no longer treated as harmless; IBAN-shaped numbers without a valid checksum; the second half of "`user` / `password`" | no-Mellum tune 87.6 → 88.5, holdout 85.5 → 87.2; with Mellum2 tune sample 91.4 → 93.1, holdout sample 88.9 → 90.6 | yes |
+| 36 | Nested JSON with escaped quotes, chained `a=1&b=2` pairs, short last line of PEM bodies, SQL `PASSWORD 'x'`, obfuscated UUIDs, dotted made-up passwords and tokens next to a URL (both as Mellum2 questions), wider field-name questions | with Mellum2: holdout sample 90.6 → 91.8, tune sample 93.1 → 93.0. Without Mellum2: holdout 87.2 → 85.9 | yes, with 37 |
+| 37 | Unanswered field-name questions are no longer masked by the fallback (353 weight caught for 716 over-masked lines) | no-Mellum tune 88.6, holdout 87.05; with Mellum2 unchanged | yes |
+
+Thresholds between 0.25 and 0.45 for the fallback were tried again and are all worse than masking nearly everything.
+
+Numbers after these rounds:
+
+| | Score | Recall | Decoy precision | Integrity |
+|---|---|---|---|---|
+| Tune (184), Mellum2 unreachable | 88.6 | 0.94 | 0.84 | 0.999 |
+| Holdout (52), Mellum2 unreachable | 87.1 | 0.90 | 0.84 | 1.0 |
+| Tune sample (12), with Mellum2 | 93.0 | 0.93 | 0.93 | 1.0 |
+| Holdout sample (10), with Mellum2 | 91.8 | 0.94 | 0.89 | 1.0 |
+
 ## JetBrains Air
 
 - The ACP agent worked in Air on the first try at protocol level.

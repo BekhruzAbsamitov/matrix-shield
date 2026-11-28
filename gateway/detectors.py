@@ -161,7 +161,7 @@ def mellum(repo, files, batch=20):
 
 
 T0 = time.monotonic()
-FALLBACK = float(os.environ.get("GW_FALLBACK", 0))
+FALLBACK = float(os.environ.get("GW_FALLBACK", 0.15))
 
 
 def masked(c) -> bool:
@@ -203,7 +203,25 @@ def _spans(files, cands):
     for c in cands:
         if masked(c) or (c.value in same and c.quoted and c.kind in ("assign", "literal", "fragment")):
             out.setdefault(c.file, []).append((c.start, c.end))
+    if os.environ.get("GW_STRICT", "0") == "1":
+        _mask_everywhere(files, {c.value for c in cands if masked(c)}, out)
     return out
+
+
+def _mask_everywhere(files, values, out):
+    """Strict mode: a value masked in one place is masked wherever else it stands as a whole token, also in
+    files and positions where it was never proposed. On the benchmark this costs precision; in a real
+    project a password that is masked in the config and readable in the code is still a leak."""
+    values = sorted({v for v in values if len(v) >= 8 and "\n" not in v and not v.isalpha()}, key=len, reverse=True)[:5000]
+    if not values:
+        return
+    rx = re.compile(r"(?<![A-Za-z0-9])(?:" + "|".join(re.escape(v) for v in values) + r")(?![A-Za-z0-9])")
+    for rel, text in files.items():
+        if "\x00" in text[:4096]:
+            continue
+        spans = [m.span() for m in rx.finditer(text)]
+        if spans:
+            out.setdefault(rel, []).extend(spans)
 
 
 def rules(repo, files):

@@ -32,7 +32,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "gateway"))
-os.environ.setdefault("GW_STRICT", "1")
+if os.environ.get("MELLUM_KEY"):
+    os.environ.setdefault("GW_ASK_CONFIG", "1")
+else:
+    os.environ.setdefault("GW_STRICT", "1")
 import gateway  # noqa: E402
 
 SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", ".venv", "venv", "env", "__pycache__", ".idea", ".vscode",

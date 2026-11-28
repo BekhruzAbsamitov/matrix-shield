@@ -112,7 +112,7 @@ def describe_step(block: dict, shadow: Path) -> str:
     name, args = block.get("name", "tool"), block.get("input") or {}
     target = args.get("file_path") or args.get("path") or args.get("pattern") or args.get("command") or args.get("url") or ""
     target = str(target).replace(str(shadow) + "/", "").replace(str(shadow), ".")
-    return f"{name} {target[:120]}".strip()
+    return f"{name} {target}".strip()
 
 
 def prompt_text(blocks: list) -> str:
@@ -229,7 +229,7 @@ def run_prompt(mid, params: dict):
                         elif block.get("type") == "tool_use":
                             step = describe_step(block, shadow)
                             f.write(f"[agent step] {step}\n")
-                            done = tool(sid, shield.unmask_text(step, mapping), kind=STEP_KIND.get(block.get("name"), "other"))
+                            done = tool(sid, shield.unmask_text(step[:140], mapping), kind=STEP_KIND.get(block.get("name"), "other"))
                             tool_done(sid, done)
                 elif event.get("type") == "result" and not spoke and event.get("result"):
                     f.write(str(event["result"]).rstrip("\n") + "\n")

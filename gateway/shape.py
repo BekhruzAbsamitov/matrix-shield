@@ -240,9 +240,11 @@ def key_class(key: str) -> str:
     strong = any(w in CRED_STRONG for w in words) or any(c in joined for c in (
         "password", "passwd", "secret", "token", "apikey", "privatekey", "credential", "passphrase", "accesskey"))
     weak = any(w in CRED_WEAK for w in words)
+    if "session" in words and last in ("id", "key", "token", "cookie", "session", "sid"):
+        return "weak"
     if last in BENIGN and (len(words) > 1 or not (strong or weak)):
         return "benign"
-    if words[0] in ("public", "pub", "test", "example", "sample", "fake", "mock", "dummy", "expected") and len(words) > 1:
+    if words[0] in ("public", "pub", "example", "sample", "fake", "mock", "dummy") and len(words) > 1:
         return "benign"
     if any(w in ("public", "publishable", "pub", "site", "sitekey") for w in words):
         return "benign"

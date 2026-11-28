@@ -56,21 +56,29 @@ KNOWN_RE = re.compile("|".join(f"(?:{k})" for k in KNOWN))
 
 ASSIGN_RE = re.compile(r"""
     (?P<key>[A-Za-z_][\w.\-/]{0,79})
-    ["'`\]]{0,2}[ \t]{0,3}
+    ["'`\]]{0,2}[ \t]{0,40}
     (?P<sep>:=|=>|===?|!==?|=|:(?![:/]))[ \t]{0,3}
     (?:[brufBRUF@]{0,2}(?P<q>["'`])(?P<qv>(?:\\.|(?!(?P=q))[^\\\n])*)(?P=q)
       |(?P<uv>[^\s"'`=:]\S*))
 """, re.X)
+NESTED_RE = re.compile(r"""
+    (?P<key>[A-Za-z_][\w.\-/]{0,79})
+    [ ]?["'`\]]{0,2}[ \t]{0,3}
+    (?P<sep>:=|=>|=|:(?![:/]))[ \t]{0,3}
+    (?:(?P<q>["'`])(?P<qv>(?:(?!(?P=q))[^\n])*)(?P=q)
+      |(?P<uv>[^\s"'`=:&;,\\][^\s&;,\\"'`]*))
+""", re.X)
 ARRAY_RE = re.compile(r"""(?P<key>[A-Za-z_][\w.\-/]{0,79})["'`\]]{0,2}[ \t]{0,3}(?::=|=>|=|:)[ \t]{0,3}\[(?P<body>[^\[\]\n]{4,4000})\]""")
 QUOTED_RE = re.compile(r"""(?P<q>["'`])(?P<v>(?:\\.|(?!(?P=q))[^\\\n]){4,300})(?P=q)""")
 BARE_RE = re.compile(r"[^\s\"'`()\[\]{}<>,;|]{8,300}")
-URLCRED_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.\-]*://(?P<user>[^\s:/@\"'`]+):(?P<pw>[^\s\"'`]{2,}?)@(?=(?P<host>[\w\[][\w.\-\]]*)(?:[:/?\s\"'`]|$))")
-SQL_PW_RE = re.compile(r"(?i)\bidentified\s+by\s+['\"]?([^\s'\";,)]{4,})")
+URLCRED_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.\-]*://(?P<user>[^\s:/@\"'`]+):(?P<pw>[^\s\"'`]{2,}?)@(?=(?P<host>[\w\[%{$][\w.\-\]%{}$]*)(?:[:/?\s\"'`,)]|$))")
+PCT_PAIR_RE = re.compile(r"(?:(?<=%26)|(?<=%3F)|(?<![A-Za-z0-9_%]))([A-Za-z_][\w.\-]{2,40})%3D([^%&\s\"'`]{6,80})")
+SQL_PW_RE = re.compile(r"(?i)\b(?:identified\s+by|with\s+password|password)\s+(?:values\s+)?['\"]([^\s'\";,)]{4,})|\bidentified\s+by\s+([^\s'\";,)]{4,})")
 CLI_PW_RE = re.compile(r"(?i)(?<![\w-])--?(?:password|passwd|pass|pwd|secret|token|api[-_]?key|auth[-_]?token)\s+['\"]?([^\s'\"-][^\s'\"]{3,})")
 PEM_BEGIN_RE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
 PEM_END_RE = re.compile(r"-----END [A-Z0-9 ]*-----")
 PEM_BODY_RE = re.compile(r"[A-Za-z0-9+/=]{16,}")
-PEM_LINE_RE = re.compile(r"^[\s\"'+>|#/*\\n-]{0,12}([A-Za-z0-9+/]{16,}={0,2})(?:\\n|\\r)*[\s\"',;+\\]{0,6}$")
+PEM_LINE_RE = re.compile(r"^[\s\"'+>|#/*\\n-]{0,12}([A-Za-z0-9+/]{4,}={0,2})(?:\\n|\\r)*[\s\"',;+\\]{0,6}$")
 COMMENT_RE = re.compile(r"(?:^|\s)(?:#|//|/\*|\*|--|;|<!--|REM\b)")
 EMAIL_RE = re.compile(r"(?<![\w.+-])[A-Za-z0-9][\w.+-]*@[A-Za-z0-9][\w-]*(?:\.[\w-]+)*\.[A-Za-z]{2,24}(?![\w-])")
 EMAIL_OBF_RE = re.compile(r"(?<![\w.+-])[A-Za-z0-9][\w.+-]*\s?[\[({]\s?at\s?[\])}]\s?[\w-]+(?:\s?[\[({]\s?dot\s?[\])}]\s?[\w-]+)+", re.I)
@@ -82,6 +90,8 @@ TLDS = ("com|net|org|io|de|cloud|systems|dev|app|internal|local|localdomain|lan|
 HOST_RE = re.compile(r"(?:(?<=://)|(?<![\w./\-$%{]))(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:" + TLDS + r")(?![\w-]|\.[a-z])")
 PHONE_RE = re.compile(r"(?<![\w+])\+\d{1,3}(?:[ \-.]?\(?\d{1,5}\)?){2,5}(?![\w])")
 IBAN_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?(?![A-Za-z0-9])")
+IBAN_COUNTRIES = {"DE", "GB", "FR", "NL", "ES", "IT", "CH", "AT", "BE", "PL", "PT", "SE", "NO", "DK", "FI", "IE", "LU",
+                  "CZ", "HU", "RO", "BG", "GR", "TR", "LT", "LV", "EE", "SK", "SI", "HR"}
 CODE_HEADS = {"this", "self", "options", "opts", "config", "conf", "cfg", "process", "window", "document", "module",
               "exports", "require", "console", "os", "sys", "app", "req", "res", "ctx", "props", "state", "env",
               "args", "params", "data", "obj", "item", "node", "user", "client", "server", "logger", "log", "fmt",
@@ -142,8 +152,9 @@ def scan_line(rel: str, line: str, off: int, lineno: int, code: bool, out: list)
         taken.append(m.span("pw"))
     for rx, name in ((SQL_PW_RE, "identified_by_password"), (CLI_PW_RE, "password")):
         for m in rx.finditer(line):
-            add("assign", m.start(1), m.end(1), key=name, sep=" ")
-            taken.append(m.span(1))
+            g = 1 if m.group(1) else 2
+            add("assign", m.start(g), m.end(g), key=name, sep=" ")
+            taken.append(m.span(g))
 
     for m in AUTHSCHEME_RE.finditer(line):
         add("scheme", m.start(1), m.end(1), key=m.group(0).split()[0])
@@ -158,11 +169,15 @@ def scan_line(rel: str, line: str, off: int, lineno: int, code: bool, out: list)
                     add("assign", s, e, key=m.group("key"), quoted=True, sep=":",
                         extra={"parent": parent} if parent else {})
                     taken.append((s, e))
-        for m in ASSIGN_RE.finditer(text):
+        for m in (NESTED_RE if depth else ASSIGN_RE).finditer(text):
             key, sep = m.group("key"), m.group("sep")
             extra = {"parent": parent} if parent else {}
             if m.group("q"):
                 s, e = m.span("qv")
+                while depth and e > s and text[e - 1] in " \\":  # the backslash of the closing escaped quote
+                    e -= 1
+                while depth and e > s and text[s] in " \\":
+                    s += 1
                 if e - s >= 1:
                     add("assign", base + s, base + e, key=key, quoted=True, sep=sep, extra=extra)
                     taken.append((base + s, base + e))
@@ -171,10 +186,14 @@ def scan_line(rel: str, line: str, off: int, lineno: int, code: bool, out: list)
                         assigns(inner.replace('\\"', ' "').replace("\\'", " '"), base + s, 1, key)
             elif not code or depth:
                 v = _trim_unquoted(m.group("uv"))
+                if depth:
+                    v = re.split(r"[&;,\\]", v, 1)[0]
                 s = m.start("uv")
                 if v:
                     add("assign", base + s, base + s + len(v), key=key, sep=sep, extra=extra)
                     taken.append((base + s, base + s + len(v)))
+                    if depth == 0 and len(v) > 8 and re.search(r"[A-Za-z_][\w.\-]*[=:][^=:/]", v):
+                        assigns(v, base + s, 1, key)
 
     assigns(line, 0, 0)
 
@@ -203,8 +222,14 @@ def scan_line(rel: str, line: str, off: int, lineno: int, code: bool, out: list)
     for m in QUOTED_RE.finditer(line):
         s, e = m.span("v")
         if free(s, e):
-            add("literal", s, e, quoted=True, key=_key_before(line, m.start()) or _enclosing_call(line, m.start()))
+            outer = _key_before(line, m.start()) or _enclosing_call(line, m.start())
+            add("literal", s, e, quoted=True, key=outer)
             taken.append((s, e))
+            inner = m.group("v")
+            if len(inner) > 12 and re.search(r"[=:]", inner) and not re.search(r"[();]|\|\||&&|=>|function\b", inner):
+                assigns(inner.replace('\\"', ' "').replace("\\'", " '"), s, 1, outer)
+    for m in PCT_PAIR_RE.finditer(line):
+        add("assign", m.start(2), m.end(2), key=m.group(1), sep="=")
 
     if (not code or cm) and len(line) <= 400:
         for m in PAIR_RE.finditer(line):
@@ -246,8 +271,11 @@ def scan_line(rel: str, line: str, off: int, lineno: int, code: bool, out: list)
         if sum(ch.isdigit() for ch in m.group(0)) >= 8:
             add("phone", m.start(), m.end())
     for m in IBAN_RE.finditer(line):
+        raw = m.group(0).replace(" ", "")
         if iban_ok(m.group(0)):
             add("iban", m.start(), m.end())
+        elif raw[:2] in IBAN_COUNTRIES and len(raw) >= 16 and sum(ch.isdigit() for ch in raw) >= 14:
+            add("iban", m.start(), m.end(), note="unchecked")
 
     for m in BARE_RE.finditer(line):
         s, e = m.span()
