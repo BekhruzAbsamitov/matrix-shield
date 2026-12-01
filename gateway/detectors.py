@@ -5,7 +5,7 @@ regex       known token formats + keyword assignments + URL credentials
 entropy     every long high-entropy token (shows the over-masking trap)
 mellum      regex/entropy candidates filtered by Mellum2 via LiteLLM (needs MELLUM_KEY)
 
-Off-the-shelf secret scanners are not allowed (see the task README): heuristics propose, Mellum2 decides.
+Off-the-shelf secret scanners are not allowed (see CHALLENGE.md): heuristics propose, Mellum2 decides.
 """
 from __future__ import annotations
 

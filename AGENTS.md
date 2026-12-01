@@ -1,8 +1,8 @@
 # Mellum2 Privacy Gateway: notes for coding agents
 
-The task is in `README.md`; it is the source of truth, read it before changing code. This file repeats
+The task is in `CHALLENGE.md`; it is the source of truth, read it before changing code. This file repeats
 the rules an agent breaks most easily, adds practical facts, and lists the commands for the dev loop.
-If this file and the README disagree, the README wins.
+If this file and `CHALLENGE.md` disagree, `CHALLENGE.md` wins.
 
 ## Hard rules (breaking them disqualifies the team or zeroes the score)
 
